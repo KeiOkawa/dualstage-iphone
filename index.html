@@ -27,6 +27,7 @@
   #stage { position: relative; height: clamp(120px, 23dvh, 230px); background: #000; border-radius: 10px; overflow: hidden; }
   #pv { width: 100%; height: 100%; object-fit: contain; display: block; }
   #pvYt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #000; }
+  #pvMsg { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: rgba(0,0,0,.72); color: #fff; font-size: 12px; }
   #pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
   #pvNote { position: absolute; inset: 0; display: grid; place-content: center; font-size: 60px; color: var(--main); }
   #badge { position: absolute; left: 0; top: 0; padding: 2px 10px; background: #b3261e; color: #fff; font-size: 13px; font-weight: 700; }
@@ -75,7 +76,7 @@
 <div id="control" hidden>
   <section id="panel">
     <div id="link" role="status">外部ディスプレイを待っています</div>
-    <div id="stage"><video id="pv" muted playsinline preload="auto"></video><iframe id="pvYt" hidden title="確認用（消音）" tabindex="-1"></iframe><img id="pvImg" alt="" hidden><div id="pvNote" hidden>♪</div><div id="badge" hidden>表示用は黒い画面です</div></div>
+    <div id="stage"><video id="pv" muted playsinline preload="auto"></video><iframe id="pvYt" hidden title="確認用（消音）" tabindex="-1"></iframe><img id="pvImg" alt="" hidden><div id="pvMsg" hidden>再生中の様子はTVで確認してください（止めると、ここにも場面が出ます）</div><div id="pvNote" hidden>♪</div><div id="badge" hidden>表示用は黒い画面です</div></div>
     <p id="now">下のリストから選んでください</p>
     <div class="line"><input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled aria-label="再生位置"><span id="time">0:00.0 / 0:00.0</span></div>
     <div class="grid">
@@ -291,12 +292,12 @@ function startControl() {
   }
   window.dsState = () => ({ py: pyS, t: nowT(), st }); // 動作確認用（画面には影響しない）
   /* YouTube の確認画面 */
-  const pvYt = $('pvYt'); let pyOn = false, pyS = {}, pySeq = 0, pyBuf = [], pyUp = false, pyAt = 0, pySeekAt = 0;
+  const pvYt = $('pvYt'); let pyOn = false, pyS = {}, pySeq = 0, pyBuf = [], pyUp = false, pyAt = 0, pySeekAt = 0, pyTries = 0, pyGaveUp = false, pyRun = false;
   const pySend = (cmd, x = {}) => { const m = { ds: 'yt', type: 'cmd', cmd, seq: ++pySeq, ...x }; if (pyUp) pvYt.contentWindow.postMessage(m, '*'); else pyBuf.push(m); };
   function pvYtShow(on) {
-    if (on && !pvYt.getAttribute('src')) pvYt.src = 'yt.html';
+    if (on && !pvYt.getAttribute('src')) pvYt.src = 'yt.html?preview';
     if (!on && pyOn) pySend('clear');
-    pyOn = on; pvYt.hidden = !on;
+    pyOn = on; pvYt.hidden = !on; if (!on) $('pvMsg').hidden = true;
   }
   addEventListener('message', e => {
     if (e.source !== pvYt.contentWindow || !e.data || e.data.ds !== 'yt') return;
@@ -307,9 +308,13 @@ function startControl() {
   setInterval(() => { // 表示側に合わせる（ずれが大きいときだけ位置を直す）
     if (!pyOn || !cur || !cur.yt || !pyS.ready || pyS.err) return;
     const t = nowT(), now = Date.now(), run = playing() && linked && st.adv !== false;
+    if (run !== pyRun) { pyRun = run; if (run) { pyTries = 0; pyGaveUp = false; } } // 再生を始めるたびに、もう一度試す
+    $('pvMsg').hidden = !(run && pyGaveUp);
     if (run) {
-      if (!pyS.playing && !pyS.buffering && now - pyAt > 1500) { pyAt = now; pySend('play', { t }); }
-      else if (pyS.playing && Math.abs(pyS.t - t) > 0.8 && now - pySeekAt > 2500) { pySeekAt = now; pySend('seek', { t }); }
+      if (pyGaveUp) return;
+      // 止まってしまったら2回まで再生し直す。それでも止まるなら、本番の再生を邪魔しないよう、あきらめて止めたままにする
+      if (!pyS.playing && !pyS.buffering && now - pyAt > 2000) { if (pyTries >= 2) { pyGaveUp = true; return; } pyTries++; pyAt = now; pySend('play', { t }); }
+      else if (pyS.playing && Math.abs(pyS.t - t) > 1.5 && now - pySeekAt > 5000) { pySeekAt = now; pySend('seek', { t }); }
     } else {
       if (pyS.playing && now - pyAt > 500) { pyAt = now; pySend('pause'); }
       if (!pyS.playing && Math.abs(pyS.t - t) > 0.3 && now - pySeekAt > (dragging ? 200 : 600)) { pySeekAt = now; pySend('seek', { t, pause: true }); }
