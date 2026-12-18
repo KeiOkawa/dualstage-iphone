@@ -444,13 +444,16 @@ function startControl() {
   const MEDIA_URL = /^https?:\/\/[^\s]+\.(mp4|webm|mov|m4v|mp3|m4a|aac|wav)([?#][^\s]*)?$/i;
   $('urlForm').onsubmit = async e => {
     e.preventDefault();
-    const s = ($('url').value.match(/https?:\/\/\S+/) || [''])[0], yt = ytId(s);
-    if (!yt && !MEDIA_URL.test(s)) { say('YouTubeのURL、または動画ファイルへの直接のリンク（.mp4 など）を入れてください。'); return; }
+    const raw = ($('url').value.match(/https?:\/\/\S+/) || [''])[0], yt = ytId(raw);
+    // ショートカットで付けた題名（#title=…）があれば、リストの名前に使う
+    const tm = raw.match(/#title=([^&]*)/), title = tm ? (() => { try { return decodeURIComponent(tm[1]); } catch (x) { return ''; } })() : '';
+    const s = yt ? raw : raw.replace(/#.*$/, '');
+    if (!yt && !MEDIA_URL.test(raw)) { say('YouTubeのURL、または動画ファイルへの直接のリンク（.mp4 など）を入れてください。'); return; }
     if (items.some(i => (yt && i.yt === yt) || (!yt && i.src === s))) { say('すでにリストにあります。'); return; }
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     $('url').value = ''; $('url').blur();
     if (yt) {
-      const it = { id, yt, name: 'YouTube動画', dur: 0, size: 0, thumb: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg` };
+      const it = { id, yt, name: title || 'YouTube動画', renamed: !!title, dur: 0, size: 0, thumb: `https://i.ytimg.com/vi/${yt}/mqdefault.jpg` };
       items.push(it); await saveList(); draw(); say('');
       try { // 題名（取れなければ、再生したときに入る）
         const j = await (await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + yt))).json();
@@ -461,7 +464,7 @@ function startControl() {
     say('読み込んでいます…');
     const info = await inspect(s).catch(() => null);
     if (!info) { say('このURLの動画は読み込めませんでした。'); return; }
-    items.push({ id, src: s, name: decodeURIComponent(new URL(s).pathname.split('/').pop()), size: 0, ...info }); await saveList(); draw(); say('');
+    items.push({ id, src: s, name: title || decodeURIComponent(new URL(s).pathname.split('/').pop()), renamed: !!title, size: 0, ...info }); await saveList(); draw(); say('');
   };
 
   /* 起動 */
