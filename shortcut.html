@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>DualStage：ショートカットの作り方</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: max(16px, env(safe-area-inset-top)) 18px 60px; background: #16161a; color: #f2f2f4; font: 16px/1.75 system-ui, -apple-system, sans-serif; }
+  main { max-width: 640px; margin: auto; }
+  h1 { font-size: 21px; } h2 { font-size: 17px; margin-top: 28px; }
+  ol { padding-left: 1.4em; } li { margin: 6px 0; }
+  b { color: #ffb29f; }
+  textarea { width: 100%; height: 150px; box-sizing: border-box; padding: 10px; border-radius: 10px; border: 1px solid #45454d; background: #0e0e11; color: #ddd; font: 12px/1.5 ui-monospace, monospace; }
+  button { width: 100%; min-height: 50px; margin-top: 8px; border: 0; border-radius: 12px; background: #ff6b52; color: #16161a; font: inherit; font-weight: 700; }
+  .note { font-size: 14px; color: #b0b0ba; }
+  #done { color: #7ee2a0; font-weight: 700; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<main>
+<h1>動画のリンクをコピーするショートカット（iPhone用）</h1>
+<p>Safariで開いた動画のページ（churchofjesuschrist.org など）から、DualStageに追加できる動画のリンクを、題名つきでコピーします。</p>
+
+<h2>1. 最初に1回だけ：設定を確認</h2>
+<ol>
+  <li>iPhoneの「<b>設定</b>」→「<b>アプリ</b>」→「<b>ショートカット</b>」→「<b>詳細</b>」を開きます。</li>
+  <li>「<b>スクリプトの実行を許可</b>」をオンにします。</li>
+</ol>
+
+<h2>2. 最初に1回だけ：中身をコピー</h2>
+<p>下のボタンを押して、ショートカットに入れる中身をコピーします。</p>
+<textarea id="code" readonly aria-label="ショートカットに入れる中身"></textarea>
+<button id="copy">中身をコピー</button>
+<p id="done" role="status"></p>
+
+<h2>3. 最初に1回だけ：ショートカットを作る</h2>
+<ol>
+  <li>「<b>ショートカット</b>」アプリを開き、右上の「<b>＋</b>」を押します。</li>
+  <li>「<b>アクションを検索</b>」に「<b>JavaScript</b>」と入れ、「<b>WebページでJavaScriptを実行</b>」を選びます。</li>
+  <li>入っている見本の文字をすべて消して、2でコピーした中身を貼り付けます。</li>
+  <li>もう一度アクションを検索し、「<b>クリップボードにコピー</b>」を追加します。</li>
+  <li>さらに「<b>通知を表示</b>」を追加します。通知の文字を押し、候補から「<b>JavaScriptの結果</b>」を選びます。</li>
+  <li>画面上の名前を「<b>DualStageにコピー</b>」に変えます。</li>
+  <li>画面下の「<b>ⓘ</b>」（または名前の横の「∨」→「詳細」）で、「<b>共有シートに表示</b>」をオンにします。</li>
+  <li>「<b>完了</b>」を押して保存します。</li>
+</ol>
+<p class="note">「共有シートに表示」をオンにすると、受け取る種類が「Safari Webページ」になります。ほかの種類はオフのままで構いません。</p>
+
+<h2>4. 使う</h2>
+<ol>
+  <li><b>Safari</b>で動画のページを開きます（Web Syncの中では使えません）。</li>
+  <li>画面下の「<b>共有</b>」ボタン（□に↑）を押し、一覧から「<b>DualStageにコピー</b>」を選びます。</li>
+  <li>初回は「このWebページへのアクセスを許可しますか？」と聞かれるので「<b>許可</b>」を選びます。</li>
+  <li>通知に動画のリンクが出たらコピー完了です。</li>
+  <li>Web SyncのDualStageに戻り、リストの上の欄に貼り付けて「<b>追加</b>」を押します。</li>
+</ol>
+<p class="note">画質は720p（1280×720）を選びます。ないときは、ページにある別の画質を選びます。動画のリンクが見つからないときは、通知にその旨が出ます。</p>
+</main>
+<script>
+// ショートカットに入れる中身：開いているページの中から MP4 のリンクを探し、題名（#title=…）を付けて返す
+document.getElementById('code').value = `var h = document.documentElement.innerHTML.replace(/\\\\u002F/gi, '/').replace(/\\\\\\//g, '/');
+var all = h.match(/https?:\\/\\/[^"'\\s<>\\\\]+?\\.mp4/gi) || [];
+var q = function (r) { for (var i = 0; i < all.length; i++) if (r.test(all[i])) return all[i]; };
+var u = q(/\\/720\\/[^/]*\\.mp4$/) || q(/\\/360\\/[^/]*\\.mp4$/) || q(/\\/1080\\/[^/]*\\.mp4$/) || all[0];
+var m = document.querySelector('meta[property="og:title"]');
+var t = ((m && m.content) || document.title || '').trim();
+completion(u ? u + (t ? '#title=' + encodeURIComponent(t) : '') : 'このページには、DualStageで使える動画のリンクが見つかりませんでした');`;
+document.getElementById('copy').onclick = async () => {
+  const c = document.getElementById('code');
+  try { await navigator.clipboard.writeText(c.value); }
+  catch (e) { c.focus(); c.select(); document.execCommand('copy'); }
+  document.getElementById('done').textContent = 'コピーしました。手順3へ進んでください。';
+};
+</script>
+</body>
+</html>
