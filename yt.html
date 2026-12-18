@@ -57,6 +57,7 @@ addEventListener('message', ({ data: m }) => {
   if (acts[m.cmd]) acts[m.cmd](m);
   ack = m.seq || ack; state();
 });
+let ccAt = 0, ccVid = null, ccN = 0;
 setInterval(() => {
   if (player && ready) {
     if (want !== null && (Math.abs(player.getCurrentTime() - want) < 0.5 || Date.now() - wantAt > 1500)) want = null;
@@ -66,12 +67,23 @@ setInterval(() => {
     }
     const d = player.getVideoData && player.getVideoData();
     if (d && d.title) title = d.title;
+    // 投稿者が「字幕を最初から表示」にしている動画は、あとから字幕が付き直すので、見張って消し続ける
+    if (Date.now() - ccAt > 700) {
+      ccAt = Date.now();
+      let tr = null; try { tr = player.getOption('captions', 'track'); } catch (e) {}
+      const vid = d && d.video_id; if (vid !== ccVid) { ccVid = vid; ccN = 0; }
+      if (tr && tr.languageCode && ccN < 15) { ccN++; noCaptions(); } // 消しすぎて再生を乱さないよう、1本あたり15回まで
+    }
   }
   state();
 }, 200);
 window.onYouTubeIframeAPIReady = () => {
   // 字幕は出さない（端末やYouTubeの設定、動画の設定で自動的に出ることがあるため、字幕の機能ごと外す）
-  window.noCaptions = () => { try { player.setOption('captions', 'track', {}); } catch (e) {} try { player.unloadModule('captions'); player.unloadModule('cc'); } catch (e) {} };
+  window.noCaptions = () => {
+    try { player.setOption('captions', 'track', {}); } catch (e) {}
+    try { player.setOption('captions', 'track', { languageCode: '' }); } catch (e) {}
+    try { player.unloadModule('captions'); player.unloadModule('cc'); } catch (e) {}
+  };
   player = new YT.Player('p', {
     width: '100%', height: '100%',
     playerVars: { playsinline: 1, mute: silent ? 1 : 0, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, cc_load_policy: 0, cc_lang_pref: 'zz', origin: location.origin },
