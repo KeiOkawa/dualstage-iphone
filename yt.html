@@ -17,6 +17,7 @@
 /* DualStage の表示用の画面に埋め込み、YouTube の公式プレーヤーで再生するための中継ページ。
    埋め込み元（DualStage）からの合図で操作し、再生の状態を返す。動画やファイルは扱わない */
 const parentWin = window.parent;
+const silent = new URLSearchParams(location.search).has('preview'); // 確認用：最初から消音にして、音は一切出さない（iPhoneで本番の再生を止めないため）
 let player = null, ready = false, queue = [], want = null, wantAt = 0, err = '', blocked = false, vid = '', title = '', priming = false, playAfter = false, primeAt = 0, primeT = 0, vol = 25, muted = false, ack = 0;
 const ERR = { 2: 'URLが正しくありません', 5: 'この動画は再生できません', 100: '動画が見つかりません（削除または非公開）', 101: '投稿者が埋め込みを許可していません', 150: '投稿者が埋め込みを許可していません', 153: 'YouTubeに再生を断られました' };
 function state() {
@@ -24,7 +25,7 @@ function state() {
   const s = player.getPlayerState(), t = want !== null ? want : player.getCurrentTime() || 0;
   parentWin.postMessage({ ds: 'yt', type: 'state', ready: true, id: vid, t, dur: player.getDuration() || 0, paused: priming || !(s === 1 || (s === 3 && playAfter)), playing: s === 1 && !priming, buffering: s === 3, ended: s === 0, seeking: want !== null, err, blocked, title, ack }, '*');
 }
-const apply = () => { player.setVolume(vol); if (muted) player.mute(); else player.unMute(); };
+const apply = () => { player.setVolume(silent ? 0 : vol); if (muted || silent) player.mute(); else player.unMute(); };
 function play() {
   playAfter = true;
   if (blocked) { player.setVolume(vol); player.mute(); player.playVideo(); return; } // 一度断られたら、許可が出るまで消音で再生する
@@ -71,7 +72,7 @@ setInterval(() => {
 window.onYouTubeIframeAPIReady = () => {
   player = new YT.Player('p', {
     width: '100%', height: '100%',
-    playerVars: { playsinline: 1, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, origin: location.origin },
+    playerVars: { playsinline: 1, mute: silent ? 1 : 0, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, origin: location.origin },
     events: {
       onReady() { ready = true; queue.splice(0).forEach(m => acts[m.cmd] && acts[m.cmd](m)); state(); },
       onStateChange() { state(); },
