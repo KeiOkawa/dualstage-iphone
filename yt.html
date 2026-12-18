@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>DualStage YouTube</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #p, iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #shield { position: absolute; inset: 0; } /* 表示側の画面を触っても、YouTubeの操作ボタンなどが出ないようにする */
+</style>
+</head>
+<body>
+<div id="p"></div><div id="shield"></div>
+<script>
+/* DualStage の表示用の画面に埋め込み、YouTube の公式プレーヤーで再生するための中継ページ。
+   埋め込み元（DualStage）からの合図で操作し、再生の状態を返す。動画やファイルは扱わない */
+const parentWin = window.parent;
+let player = null, ready = false, queue = [], want = null, wantAt = 0, err = '', blocked = false, vid = '', title = '', priming = false, playAfter = false, primeAt = 0, primeT = 0, vol = 25, muted = false, ack = 0;
+const ERR = { 2: 'URLが正しくありません', 5: 'この動画は再生できません', 100: '動画が見つかりません（削除または非公開）', 101: '投稿者が埋め込みを許可していません', 150: '投稿者が埋め込みを許可していません', 153: 'YouTubeに再生を断られました' };
+function state() {
+  if (!player || !ready) { parentWin.postMessage({ ds: 'yt', type: 'state', ready: false, err, ack }, '*'); return; }
+  const s = player.getPlayerState(), t = want !== null ? want : player.getCurrentTime() || 0;
+  parentWin.postMessage({ ds: 'yt', type: 'state', ready: true, id: vid, t, dur: player.getDuration() || 0, paused: priming || !(s === 1 || (s === 3 && playAfter)), playing: s === 1 && !priming, buffering: s === 3, ended: s === 0, seeking: want !== null, err, blocked, title, ack }, '*');
+}
+const apply = () => { player.setVolume(vol); if (muted) player.mute(); else player.unMute(); };
+function play() {
+  playAfter = true;
+  if (blocked) { player.setVolume(vol); player.mute(); player.playVideo(); return; } // 一度断られたら、許可が出るまで消音で再生する
+  apply(); player.playVideo();
+  const at = Date.now();
+  setTimeout(() => { // 音ありの自動再生を断られたら、消音にして再生する
+    if (!playAfter || Date.now() - at < 2400) return;
+    const s = player.getPlayerState();
+    if (s !== 1 && s !== 3 && s !== 0) { blocked = true; player.mute(); player.playVideo(); state(); }
+  }, 2500);
+}
+const acts = {
+  load(m) { // 止めたまま t 秒の場面を映す（play なら再生する）。場面を出すため、消音で一瞬だけ再生してから止める
+    err = ''; vid = m.id; title = ''; vol = m.vol; muted = m.muted; want = null;
+    playAfter = !!m.play; priming = !m.play; primeT = m.t || 0; primeAt = Date.now();
+    if (m.play) { player.loadVideoById({ videoId: m.id, startSeconds: primeT }); play(); }
+    else { player.mute(); player.loadVideoById({ videoId: m.id, startSeconds: primeT }); }
+  },
+  play(m) { priming = false; if (m.t !== undefined) { player.seekTo(m.t, true); } play(); },
+  pause() { playAfter = false; priming = false; player.pauseVideo(); },
+  seek(m) { if (m.pause) { playAfter = false; player.pauseVideo(); } want = m.t; wantAt = Date.now(); player.seekTo(m.t, true); },
+  vol(m) { vol = m.vol; muted = m.muted; if (!priming) apply(); },
+  unblock() { blocked = false; if (!priming) apply(); }, // 表示側の画面が操作され、音を出せるようになった
+  clear() { playAfter = false; priming = false; vid = ''; player.stopVideo(); },
+};
+addEventListener('message', ({ data: m }) => {
+  if (!m || m.ds !== 'yt' || m.type !== 'cmd') return;
+  if (!ready) { queue.push(m); ack = m.seq || ack; return; }
+  if (acts[m.cmd]) acts[m.cmd](m);
+  ack = m.seq || ack; state();
+});
+setInterval(() => {
+  if (player && ready) {
+    if (want !== null && (Math.abs(player.getCurrentTime() - want) < 0.5 || Date.now() - wantAt > 1500)) want = null;
+    if (priming) { // 最初の場面が出たら止めて、音を戻す
+      const s = player.getPlayerState();
+      if (s === 1 || Date.now() - primeAt > 6000) { priming = false; player.pauseVideo(); player.seekTo(primeT, true); apply(); }
+    }
+    const d = player.getVideoData && player.getVideoData();
+    if (d && d.title) title = d.title;
+  }
+  state();
+}, 200);
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('p', {
+    width: '100%', height: '100%',
+    playerVars: { playsinline: 1, rel: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, origin: location.origin },
+    events: {
+      onReady() { ready = true; queue.splice(0).forEach(m => acts[m.cmd] && acts[m.cmd](m)); state(); },
+      onStateChange() { state(); },
+      onError(e) { err = ERR[e.data] || 'この動画は再生できません'; priming = false; state(); },
+    },
+  });
+};
+const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.append(s);
+state();
+</script>
+</body>
+</html>
