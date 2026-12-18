@@ -53,6 +53,8 @@
   .name small { display: block; font-weight: 400; color: var(--dim); }
   .next .name small { color: #ffd27a; }
   .acts { display: flex; gap: 6px; }
+  .rn { display: flex; gap: 6px; min-width: 0; }
+  .rn input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--main); border-radius: 9px; background: #101013; color: inherit; font: inherit; font-size: 16px; }
   .acts button { flex: 1; padding: 0 4px; font-size: 14px; }
   .hint { font-size: 13px; color: var(--dim); }
   @media (orientation: landscape) and (max-height: 520px) {
@@ -83,7 +85,7 @@
     <div id="msg" role="status"></div>
   </section>
   <section id="list">
-    <div class="bar"><input type="file" id="file" accept="video/*,audio/*" multiple><label for="file" class="file">＋ 動画・音楽を追加</label><button id="edit">並べ替え・削除</button></div>
+    <div class="bar"><input type="file" id="file" accept="video/*,audio/*" multiple><label for="file" class="file">＋ 動画・音楽を追加</label><button id="edit">編集</button></div>
     <form id="urlForm" novalidate><input type="text" inputmode="url" autocapitalize="off" spellcheck="false" id="url" placeholder="YouTubeのURLを貼り付け" aria-label="YouTubeまたは動画ファイルのURL" autocomplete="off"><button>追加</button></form>
     <ul id="items"></ul>
     <p class="hint" id="hint"></p>
@@ -233,7 +235,7 @@ function startDisplay() {
 function startControl() {
   $('control').hidden = false;
   const pv = $('pv'), pvSeek = seeker(pv), THUMB_AT = 15;
-  let items = [], cur = null, next = null, hidden = false, vol = 25, muted = false, editing = false;
+  let items = [], cur = null, next = null, hidden = false, vol = 25, muted = false, editing = false, naming = null;
   let st = { paused: true, ended: false, t: 0, dur: 0 }, stAt = 0, seen = 0, linked = false, lastSeq = 0, dragging = false, resume = false, pvUrl = '', pvNo = 0, pvReady = false, pvFixed = 0;
   const say = t => { $('msg').textContent = t; };
   const fmt = t => { t = Math.max(0, Math.floor((t || 0) * 10 + 1e-6)); return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, '0')}.${t % 10}`; };
@@ -243,7 +245,7 @@ function startControl() {
   const setSt = x => { Object.assign(st, x); stAt = Date.now(); };
   function send(cmd, x) { lastSeq = Math.max(Date.now(), lastSeq + 1); bc.postMessage({ from: 'control', cmd, seq: lastSeq, ...x }); }
   const src = it => ({ id: it.id, yt: it.yt, src: it.src }); // 表示側に渡す、動画の在りか
-  const saveList = () => dbWrite('kv', s => s.put(items.map(({ id, name, dur, thumb, size, yt, src }) => ({ id, name, dur, thumb, size, yt, src })), 'list')).catch(() => say('リストを保存できませんでした。'));
+  const saveList = () => dbWrite('kv', s => s.put(items.map(({ id, name, dur, thumb, size, yt, src, renamed }) => ({ id, name, dur, thumb, size, yt, src, renamed })), 'list')).catch(() => say('リストを保存できませんでした。'));
 
   /* 表示側からの知らせ */
   bc.onmessage = ({ data: m }) => {
@@ -261,7 +263,7 @@ function startControl() {
       if (it) { cur = it; hidden = m.hidden; vol = m.vol; muted = m.muted; $('vol').value = vol; loadPreview(it); }
     }
     if (cur && m.id === cur.id && !dragging) setSt({ t: m.t, dur: m.dur, paused: m.paused, ended: m.ended });
-    if (cur && m.id === cur.id && cur.yt && ((m.dur && !cur.dur) || (m.title && cur.name !== m.title))) { cur.dur = cur.dur || m.dur; if (m.title) cur.name = m.title; saveList(); draw(); } // 再生して分かった長さと題名
+    if (cur && m.id === cur.id && cur.yt && ((m.dur && !cur.dur) || (m.title && cur.name !== m.title && !cur.renamed))) { cur.dur = cur.dur || m.dur; if (m.title && !cur.renamed) cur.name = m.title; saveList(); draw(); } // 再生して分かった長さと題名
     if (m.err && cur && cur.id === m.id) say(m.err + '：' + cur.name);
     else if (m.blocked) say('音を出せない状態のため、消音で再生しています。');
     const fixed = m.volOk === false;
@@ -368,21 +370,29 @@ function startControl() {
     $('items').replaceChildren(...items.map((it, i) => {
       const li = it.li = el('li'), th = btn('', it.name + ' を選ぶ', () => select(it), 'thumb');
       if (it.thumb) { const im = el('img'); im.src = it.thumb; im.alt = ''; im.onerror = () => im.replaceWith(el('span', '', it.yt ? '▶' : '♪')); th.append(im); } else th.append(el('span', '', '♪'));
-      const name = el('div', 'name', it.name), acts = el('div', 'acts'); it.meta = el('small'); name.append(it.meta);
+      let name = el('div', 'name', it.name); const acts = el('div', 'acts'); it.meta = el('small'); name.append(it.meta);
+      if (it === naming) { // 名前を入れる欄（決定で保存）
+        name = el('form', 'rn'); name.noValidate = true;
+        const inp = el('input'); inp.value = it.name; inp.setAttribute('aria-label', '新しい名前'); inp.enterKeyHint = 'done';
+        name.append(inp, btn('決定', '名前を決定', null, 'main'));
+        name.onsubmit = e => { e.preventDefault(); const s = inp.value.trim(); if (s) { it.name = s; it.renamed = true; saveList(); } naming = null; draw(); };
+        setTimeout(() => { inp.focus(); inp.select(); });
+      }
       it.playBtn = null;
       if (editing) {
         const up = btn('↑', it.name + ' を上へ', () => swap(i, -1)), down = btn('↓', it.name + ' を下へ', () => swap(i, 1));
         up.disabled = !i; down.disabled = i === items.length - 1;
+        const nm = btn('名前', it.name + ' の名前を変更', () => { naming = naming === it ? null : it; draw(); });
         const del = btn('削除', it.name + ' をリストから削除', () => { if (del.className) { remove(it); return; } del.className = 'hot'; del.textContent = '本当に削除'; setTimeout(() => { del.className = ''; del.textContent = '削除'; }, 3000); });
-        acts.append(up, down, del);
+        acts.append(up, down, nm, del);
       } else acts.append(it.playBtn = btn('▶ 再生', it.name + ' を再生・一時停止', () => it === cur ? toggle() : fromStart(it), 'main'), btn('↻ 最初から', it.name + ' を最初から再生', () => fromStart(it)));
       li.append(th, name, acts); return li;
     }));
     $('hint').textContent = items.length ? 'リストと動画はこのアプリの中に残ります（YouTubeは再生のたびにインターネットを使います）。画像を押すと、止めたまま表示用の画面に映します。再生中に押すと「次に再生」の印が付きます。' : '「動画・音楽を追加」から、使う動画を選んでください。MTSやVOBは、パソコンのDualStageでMP4に保存してから追加してください。';
-    $('edit').textContent = editing ? '完了' : '並べ替え・削除'; $('edit').disabled = !items.length;
+    $('edit').textContent = editing ? '完了' : '編集'; $('edit').disabled = !items.length;
     refresh();
   }
-  $('edit').onclick = () => { editing = !editing; draw(); };
+  $('edit').onclick = () => { editing = !editing; naming = null; draw(); };
   function swap(i, d) { [items[i], items[i + d]] = [items[i + d], items[i]]; saveList(); draw(); }
   async function remove(it) {
     items = items.filter(x => x !== it); if (next === it) next = null;
@@ -444,7 +454,7 @@ function startControl() {
       items.push(it); await saveList(); draw(); say('');
       try { // 題名（取れなければ、再生したときに入る）
         const j = await (await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + yt))).json();
-        if (j.title && items.includes(it)) { it.name = j.title; await saveList(); draw(); }
+        if (j.title && items.includes(it) && !it.renamed) { it.name = j.title; await saveList(); draw(); }
       } catch (x) {}
       return;
     }
