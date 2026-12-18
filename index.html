@@ -26,6 +26,7 @@
   #link.ok { color: #7ee2a0; }
   #stage { position: relative; height: clamp(120px, 23dvh, 230px); background: #000; border-radius: 10px; overflow: hidden; }
   #pv { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #pvYt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #000; }
   #pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
   #pvNote { position: absolute; inset: 0; display: grid; place-content: center; font-size: 60px; color: var(--main); }
   #badge { position: absolute; left: 0; top: 0; padding: 2px 10px; background: #b3261e; color: #fff; font-size: 13px; font-weight: 700; }
@@ -74,7 +75,7 @@
 <div id="control" hidden>
   <section id="panel">
     <div id="link" role="status">外部ディスプレイを待っています</div>
-    <div id="stage"><video id="pv" muted playsinline preload="auto"></video><img id="pvImg" alt="" hidden><div id="pvNote" hidden>♪</div><div id="badge" hidden>表示用は黒い画面です</div></div>
+    <div id="stage"><video id="pv" muted playsinline preload="auto"></video><iframe id="pvYt" hidden title="確認用（消音）" tabindex="-1"></iframe><img id="pvImg" alt="" hidden><div id="pvNote" hidden>♪</div><div id="badge" hidden>表示用は黒い画面です</div></div>
     <p id="now">下のリストから選んでください</p>
     <div class="line"><input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled aria-label="再生位置"><span id="time">0:00.0 / 0:00.0</span></div>
     <div class="grid">
@@ -153,7 +154,7 @@ function startDisplay() {
   let id = '', url = '', ack = 0, err = '', blocked = false, vol = 25, muted = false, ctx = null, gain = null;
   const volOk = () => direct ? true : gain ? true : ctx === false ? false : null; // null：まだ分からない
   const state = () => bc.postMessage(ytOn
-    ? { from: 'display', type: 'state', ack, id, err: err || ytS.err || '', blocked: !!ytS.blocked, volOk: true, vol, muted, hidden: box.classList.contains('black'), paused: ytPaused || !!ytS.ended, ended: !!ytS.ended, t: ytS.t || 0, dur: ytS.dur || 0, title: ytS.title || '' }
+    ? { from: 'display', type: 'state', ack, id, err: err || ytS.err || '', blocked: !!ytS.blocked, volOk: direct, vol, muted, adv: !!ytS.playing, hidden: box.classList.contains('black'), paused: ytPaused || !!ytS.ended, ended: !!ytS.ended, t: ytS.t || 0, dur: ytS.dur || 0, title: ytS.title || '' }
     : { from: 'display', type: 'state', ack, id, err, blocked, volOk: volOk(), vol, muted, hidden: box.classList.contains('black'), paused: v.paused, ended: v.ended, t: v.currentTime, dur: isFinite(v.duration) ? v.duration : 0 });
   async function applyVol() {
     v.muted = muted;
@@ -241,7 +242,7 @@ function startControl() {
   const fmt = t => { t = Math.max(0, Math.floor((t || 0) * 10 + 1e-6)); return `${Math.floor(t / 600)}:${String(Math.floor(t / 10) % 60).padStart(2, '0')}.${t % 10}`; };
   const playing = () => !!cur && !st.paused && !st.ended;
   const length = () => st.dur || (cur && cur.dur) || 0;
-  const nowT = () => Math.min(length() || 1e9, st.t + (playing() && linked ? (Date.now() - stAt) / 1000 : 0));
+  const nowT = () => Math.min(length() || 1e9, st.t + (playing() && linked && st.adv !== false ? (Date.now() - stAt) / 1000 : 0)); // YouTubeの読み込み中などは進めない
   const setSt = x => { Object.assign(st, x); stAt = Date.now(); };
   function send(cmd, x) { lastSeq = Math.max(Date.now(), lastSeq + 1); bc.postMessage({ from: 'control', cmd, seq: lastSeq, ...x }); }
   const src = it => ({ id: it.id, yt: it.yt, src: it.src }); // 表示側に渡す、動画の在りか
@@ -262,11 +263,11 @@ function startControl() {
       const it = items.find(i => i.id === m.id);
       if (it) { cur = it; hidden = m.hidden; vol = m.vol; muted = m.muted; $('vol').value = vol; loadPreview(it); }
     }
-    if (cur && m.id === cur.id && !dragging) setSt({ t: m.t, dur: m.dur, paused: m.paused, ended: m.ended });
+    if (cur && m.id === cur.id && !dragging) setSt({ t: m.t, dur: m.dur, paused: m.paused, ended: m.ended, adv: m.adv });
     if (cur && m.id === cur.id && cur.yt && ((m.dur && !cur.dur) || (m.title && cur.name !== m.title && !cur.renamed))) { cur.dur = cur.dur || m.dur; if (m.title && !cur.renamed) cur.name = m.title; saveList(); draw(); } // 再生して分かった長さと題名
     if (m.err && cur && cur.id === m.id) say(m.err + '：' + cur.name);
     else if (m.blocked) say('音を出せない状態のため、消音で再生しています。');
-    const fixed = m.volOk === false;
+    const fixed = m.volOk === false; $('mute').disabled = false;
     $('vol').disabled = fixed; if (fixed) $('volV').textContent = 'ディスプレイ側で調整';
     refresh();
   };
@@ -276,7 +277,11 @@ function startControl() {
   async function loadPreview(it) {
     const n = ++pvNo; pvReady = false; pvSeek.clear();
     $('pvImg').hidden = !it.yt; $('pvNote').hidden = true;
-    if (it.yt) { pv.pause(); pv.removeAttribute('src'); pv.load(); $('pvImg').src = it.thumb; return; } // YouTubeは場面を取り出せないので、サムネイルを出す
+    pvYtShow(!!it.yt);
+    if (it.yt) { // YouTubeは場面を取り出せないので、消音のYouTubeをもう1つ置いて、表示側に合わせて動かす（読み込むまではサムネイル）
+      pv.pause(); pv.removeAttribute('src'); pv.load(); $('pvImg').src = it.thumb;
+      pyS = {}; pySend('load', { id: it.yt, t: nowT(), play: false, vol: 0, muted: true }); return;
+    }
     const b = it.src ? null : await dbGet('files', it.id).catch(() => null);
     if (n !== pvNo || (!b && !it.src)) return;
     const old = pvUrl; pvUrl = it.src || URL.createObjectURL(b);
@@ -284,6 +289,32 @@ function startControl() {
     if (n !== pvNo) return;
     $('pvNote').hidden = !!pv.videoWidth; pvReady = true; pvSeek(nowT());
   }
+  window.dsState = () => ({ py: pyS, t: nowT(), st }); // 動作確認用（画面には影響しない）
+  /* YouTube の確認画面 */
+  const pvYt = $('pvYt'); let pyOn = false, pyS = {}, pySeq = 0, pyBuf = [], pyUp = false, pyAt = 0, pySeekAt = 0;
+  const pySend = (cmd, x = {}) => { const m = { ds: 'yt', type: 'cmd', cmd, seq: ++pySeq, ...x }; if (pyUp) pvYt.contentWindow.postMessage(m, '*'); else pyBuf.push(m); };
+  function pvYtShow(on) {
+    if (on && !pvYt.getAttribute('src')) pvYt.src = 'yt.html';
+    if (!on && pyOn) pySend('clear');
+    pyOn = on; pvYt.hidden = !on;
+  }
+  addEventListener('message', e => {
+    if (e.source !== pvYt.contentWindow || !e.data || e.data.ds !== 'yt') return;
+    if (!pyUp) { pyUp = true; pyBuf.splice(0).forEach(m => pvYt.contentWindow.postMessage(m, '*')); }
+    if (e.data.ack >= pySeq) pyS = e.data;
+    $('pvImg').hidden = !(pyOn && !pyS.dur); // 読み込むまではサムネイルを重ねておく
+  });
+  setInterval(() => { // 表示側に合わせる（ずれが大きいときだけ位置を直す）
+    if (!pyOn || !cur || !cur.yt || !pyS.ready || pyS.err) return;
+    const t = nowT(), now = Date.now(), run = playing() && linked && st.adv !== false;
+    if (run) {
+      if (!pyS.playing && !pyS.buffering && now - pyAt > 1500) { pyAt = now; pySend('play', { t }); }
+      else if (pyS.playing && Math.abs(pyS.t - t) > 0.8 && now - pySeekAt > 2500) { pySeekAt = now; pySend('seek', { t }); }
+    } else {
+      if (pyS.playing && now - pyAt > 500) { pyAt = now; pySend('pause'); }
+      if (!pyS.playing && Math.abs(pyS.t - t) > 0.3 && now - pySeekAt > (dragging ? 200 : 600)) { pySeekAt = now; pySend('seek', { t, pause: true }); }
+    }
+  }, 150);
   setInterval(() => {
     if (!pvReady || !cur) return;
     const t = nowT();
@@ -396,7 +427,7 @@ function startControl() {
   function swap(i, d) { [items[i], items[i + d]] = [items[i + d], items[i]]; saveList(); draw(); }
   async function remove(it) {
     items = items.filter(x => x !== it); if (next === it) next = null;
-    if (cur === it) { cur = null; pvNo++; pvReady = false; pv.pause(); pv.removeAttribute('src'); pv.load(); $('pvNote').hidden = $('pvImg').hidden = true; setSt({ t: 0, dur: 0, paused: true, ended: false }); send('clear'); }
+    if (cur === it) { cur = null; pvNo++; pvReady = false; pvYtShow(false); pv.pause(); pv.removeAttribute('src'); pv.load(); $('pvNote').hidden = $('pvImg').hidden = true; setSt({ t: 0, dur: 0, paused: true, ended: false }); send('clear'); }
     if (!items.length) editing = false;
     draw(); await saveList(); if (!it.yt && !it.src) await dbWrite('files', s => s.delete(it.id)).catch(() => {});
   }
